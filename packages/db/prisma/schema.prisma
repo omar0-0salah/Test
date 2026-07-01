@@ -1,0 +1,194 @@
+// Clinic queue & appointment system — data model (SQLite for v1).
+// SQLite has no native enums; statuses are stored as strings and validated in app code
+// (see @clinic/core AppointmentStatus). Schema is kept portable so a later move to
+// PostgreSQL (multi-clinic) is a provider switch, not a rewrite.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Clinic {
+  id        String    @id @default(cuid())
+  name      String
+  // Location for the "get directions" feature in the bot.
+  lat       Float?
+  lng       Float?
+  mapLink   String?
+  timezone  String    @default("Africa/Cairo")
+  doctors   Doctor[]
+  sessions  Session[]
+  createdAt DateTime  @default(now())
+}
+
+model Doctor {
+  id           String        @id @default(cuid())
+  clinicId     String
+  clinic       Clinic        @relation(fields: [clinicId], references: [id])
+  name         String
+  sessions     Session[]
+  visitTypes   VisitType[]
+  appointments Appointment[]
+  createdAt    DateTime      @default(now())
+}
+
+model VisitType {
+  id                String        @id @default(cuid())
+  doctorId          String
+  doctor            Doctor        @relation(fields: [doctorId], references: [id])
+  name              String // e.g. "New patient", "Follow-up"
+  defaultDurationMin Int
+  appointments      Appointment[]
+}
+
+model Session {
+  // A continuous clinic block, e.g. "Evening 2026-06-29".
+  id             String        @id @default(cuid())
+  clinicId       String
+  clinic         Clinic        @relation(fields: [clinicId], references: [id])
+  doctorId       String
+  doctor         Doctor        @relation(fields: [doctorId], references: [id])
+  label          String
+  plannedStartAt DateTime
+  status         String        @default("scheduled") // scheduled | active | closed
+  appointments   Appointment[]
+  breaks         Break[]
+  createdAt      DateTime      @default(now())
+}
+
+model Patient {
+  id            String         @id @default(cuid())
+  telegramId    String?        @unique
+  name          String
+  phone         String?
+  lang          String         @default("ar") // 'ar' | 'en'
+  appointments  Appointment[]
+  documents     Document[]
+  prescriptions Prescription[]
+  createdAt     DateTime       @default(now())
+}
+
+model Appointment {
+  id                String    @id @default(cuid())
+  sessionId         String
+  session           Session   @relation(fields: [sessionId], references: [id])
+  patientId         String
+  patient           Patient   @relation(fields: [patientId], references: [id])
+  doctorId          String
+  doctor            Doctor    @relation(fields: [doctorId], references: [id])
+  visitTypeId       String
+  visitType         VisitType @relation(fields: [visitTypeId], references: [id])
+
+  queuePosition     Int
+  targetWindowStart DateTime? // hybrid model: rough booked window
+  status            String    @default("booked") // see @clinic/core AppointmentStatus
+
+  noteToDoctor      String? // patient's note left at booking
+  privateNote       String? // doctor's post-visit note (patient-hidden); seed of medical records
+
+  // Real timestamps captured by the portal — these drive ETA accuracy.
+  arrivedAt         DateTime?
+  startedAt         DateTime?
+  endedAt           DateTime?
+
+  // Throttles proactive notifications: the ETA we last told this patient about.
+  lastNotifiedEta   DateTime?
+
+  // Audit: email of the portal user who last modified this appointment.
+  lastChangedBy     String?
+
+  // Follow-up scheduling: which visit this one was booked as a follow-up of, and whether the
+  // 5-day / 3-day advance reminders have already been sent (so we never send twice).
+  followUpOfId      String?
+  reminder5SentAt   DateTime?
+  reminder3SentAt   DateTime?
+
+  // Signed token for the patient's personal status link.
+  statusToken       String?   @unique
+
+  // Medical records attached to this specific visit.
+  documents         Document[]
+  prescriptions     Prescription[]
+
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([sessionId, queuePosition])
+}
+
+model Break {
+  id          String    @id @default(cuid())
+  sessionId   String
+  session     Session   @relation(fields: [sessionId], references: [id])
+  startsAt    DateTime
+  durationMin Int
+  endedAt     DateTime? // set on early "Resume"; once set it no longer pushes ETAs
+  reason      String?
+  createdAt   DateTime  @default(now())
+}
+
+model PortalUser {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  passwordHash String
+  name         String
+  role         String   @default("secretary") // 'secretary' now; 'doctor' reserved for later
+  createdAt    DateTime @default(now())
+}
+
+// ─── Medical records ─────────────────────────────────────────────────────────
+// A patient has a unique id (above); documents and prescriptions key off it so the full
+// history is visible on any revisit. Files live in DocumentStorage (local disk now); only
+// metadata is stored here.
+
+model Document {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  appointmentId String? // which visit this was attached to (optional)
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  fileName      String
+  mimeType      String
+  sizeBytes     Int
+  storageKey    String // path/key within DocumentStorage
+  uploadedBy    String // portal user email
+  createdAt     DateTime     @default(now())
+
+  @@index([patientId])
+}
+
+model Prescription {
+  id            String       @id @default(cuid())
+  patientId     String
+  patient       Patient      @relation(fields: [patientId], references: [id])
+  appointmentId String? // the visit this prescription is for (one-per-visit enforced in UI)
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  diagnosis     String // the case / doctor's notes
+  createdBy     String // portal user email
+  createdAt     DateTime     @default(now())
+  medicines     Medicine[]
+  labTests      LabTest[]
+
+  @@index([patientId])
+}
+
+model Medicine {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  name           String
+  dosage         String?
+  instructions   String?
+}
+
+model LabTest {
+  id             String       @id @default(cuid())
+  prescriptionId String
+  prescription   Prescription @relation(fields: [prescriptionId], references: [id], onDelete: Cascade)
+  name           String
+  notes          String?
+}

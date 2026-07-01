@@ -1,0 +1,26 @@
+node_modules/
+dist/
+build/
+*.log
+.env
+.env.local
+
+# SQLite database files
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# Prisma
+packages/db/prisma/*.db
+
+# Vite
+.vite/
+apps/*/dist/
+
+# Uploaded patient documents (local DocumentStorage)
+apps/api/uploads/
+
+# OS
+.DS_Store
+Thumbs.db

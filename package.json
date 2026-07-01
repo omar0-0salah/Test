@@ -1,0 +1,27 @@
+{
+  "name": "clinic-queue",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Clinic queue & appointment system with delivery-app-style live ETAs",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces --if-present",
+    "build": "npm run build --workspaces --if-present",
+    "db:generate": "npm run generate -w @clinic/db",
+    "db:push": "npm run push -w @clinic/db",
+    "db:seed": "npm run seed -w @clinic/db",
+    "dev:api": "npm run dev -w @clinic/api",
+    "dev:portal": "npm run dev -w @clinic/portal",
+    "dev:status": "npm run dev -w @clinic/status",
+    "dev": "concurrently -n API,PORTAL,STATUS -c blue,green,magenta \"npm:dev:api\" \"npm:dev:portal\" \"npm:dev:status\""
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.3"
+  }
+}
